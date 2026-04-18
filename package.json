@@ -1,0 +1,15 @@
+{
+  "name": "browser-run-remote-cdp-issue",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "wrangler dev"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "1.1.0",
+    "wrangler": "4.83.0"
+  },
+  "prettier": {
+    "semi": false
+  }
+}

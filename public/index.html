@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CDP Viewer</title>
+    <style>
+      :root {
+        --bg: #0f172a;
+        --panel: #111827;
+        --text: #e5e7eb;
+        --muted: #94a3b8;
+        --ok: #22c55e;
+        --warn: #f59e0b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at top, #1f2937, var(--bg));
+        color: var(--text);
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          "Liberation Mono", "Courier New", monospace;
+        padding: 16px;
+      }
+
+      main {
+        width: min(100%, 940px);
+        background: color-mix(in srgb, var(--panel) 90%, black);
+        border: 1px solid #374151;
+        border-radius: 12px;
+        padding: 12px;
+      }
+
+      .meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 10px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        display: inline-block;
+        margin-right: 6px;
+        background: var(--warn);
+      }
+
+      .status-dot.connected {
+        background: var(--ok);
+      }
+
+      img {
+        width: 100%;
+        max-width: 900px;
+        aspect-ratio: 3 / 2;
+        display: block;
+        margin: 0 auto;
+        border-radius: 8px;
+        border: 1px solid #374151;
+        background: #000;
+        outline: none;
+        touch-action: none;
+        user-select: none;
+      }
+
+      .hint {
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="meta">
+        <div id="status"><span class="status-dot"></span>Connecting...</div>
+        <div id="url"></div>
+      </div>
+
+      <img
+        id="viewer"
+        width="900"
+        height="600"
+        tabindex="1"
+        autofocus
+        alt="CDP viewer"
+      />
+
+      <div class="hint">
+        Click the image to focus keyboard input. Override socket URL with
+        ?ws=ws://host:port.
+      </div>
+    </main>
+
+    <script>
+      let viewer = document.getElementById("viewer")
+      let status = document.getElementById("status")
+      let urlText = document.getElementById("url")
+
+      let remoteWidth = 900
+      let remoteHeight = 600
+
+      let params = new URLSearchParams(window.location.search)
+      let wsUrl = `ws://${location.host}/ws`
+
+      urlText.textContent = wsUrl
+
+      let socket = new WebSocket(wsUrl)
+
+      function setStatus(text, connected) {
+        status.innerHTML = `<span class="status-dot${connected ? " connected" : ""}"></span>${text}`
+      }
+
+      function sendCommand(method, params) {
+        if (socket.readyState !== WebSocket.OPEN) return
+        socket.send(JSON.stringify({ method, params }))
+      }
+
+      function getScaledCoords(clientX, clientY) {
+        let rect = viewer.getBoundingClientRect()
+        return {
+          x: Math.round((clientX - rect.left) * (remoteWidth / rect.width)),
+          y: Math.round((clientY - rect.top) * (remoteHeight / rect.height)),
+        }
+      }
+
+      function sendMouseMove(clientX, clientY) {
+        let coords = getScaledCoords(clientX, clientY)
+        sendCommand("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          ...coords,
+        })
+      }
+
+      function sendMouseButton(type, clientX, clientY) {
+        let coords = getScaledCoords(clientX, clientY)
+        sendCommand("Input.dispatchMouseEvent", {
+          type,
+          button: "left",
+          clickCount: 1,
+          ...coords,
+        })
+      }
+
+      function sendTouch(type, touches) {
+        let touchPoints = []
+
+        for (let i = 0; i < touches.length; i++) {
+          let touch = touches.item(i)
+          if (!touch) continue
+
+          let coords = getScaledCoords(touch.clientX, touch.clientY)
+          touchPoints.push({
+            id: touch.identifier,
+            ...coords,
+          })
+        }
+
+        sendCommand("Input.dispatchTouchEvent", {
+          type,
+          touchPoints,
+        })
+      }
+
+      function sendKeyEvent(type, event) {
+        sendCommand("Input.dispatchKeyEvent", {
+          type,
+          key: event.key,
+          code: event.code,
+          text:
+            type === "keyDown" && event.key.length === 1
+              ? event.key
+              : undefined,
+        })
+      }
+
+      socket.addEventListener("open", () => {
+        setStatus("Connected", true)
+      })
+
+      socket.addEventListener("close", () => {
+        setStatus("Disconnected", false)
+      })
+
+      socket.addEventListener("error", (error) => {
+        debugger
+        setStatus("Socket error", false)
+      })
+
+      socket.addEventListener("message", (event) => {
+        let command
+
+        try {
+          command = JSON.parse(event.data)
+        } catch {
+          return
+        }
+
+        if (command.method === "Page.screencastFrame") {
+          viewer.src = `data:image/jpeg;base64,${command.params.data}`
+
+          sendCommand("Page.screencastFrameAck", {
+            sessionId: command.params.sessionId,
+          })
+        }
+      })
+
+      viewer.addEventListener("mousemove", (event) => {
+        sendMouseMove(event.clientX, event.clientY)
+      })
+
+      viewer.addEventListener("mousedown", (event) => {
+        viewer.focus()
+        sendMouseButton("mousePressed", event.clientX, event.clientY)
+      })
+
+      viewer.addEventListener("mouseup", (event) => {
+        sendMouseButton("mouseReleased", event.clientX, event.clientY)
+      })
+
+      viewer.addEventListener("touchstart", (event) => {
+        event.preventDefault()
+        sendTouch("touchStart", event.changedTouches)
+      })
+
+      viewer.addEventListener("touchmove", (event) => {
+        event.preventDefault()
+        sendTouch("touchMove", event.changedTouches)
+      })
+
+      viewer.addEventListener("touchend", (event) => {
+        sendTouch("touchEnd", event.changedTouches)
+      })
+
+      viewer.addEventListener("keydown", (event) => {
+        event.preventDefault()
+        sendKeyEvent("keyDown", event)
+      })
+
+      viewer.addEventListener("keyup", (event) => {
+        event.preventDefault()
+        sendKeyEvent("keyUp", event)
+      })
+    </script>
+  </body>
+</html>
